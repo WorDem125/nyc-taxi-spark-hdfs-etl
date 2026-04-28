@@ -1,11 +1,3 @@
-# ─────────────────────────────────────────────────────────────────────────────
-# NYC Taxi Spark HDFS ETL — Local Big Data Mini-Cluster
-# Оптимизировано для Apple Silicon (M1/M2/M3):
-#   Hadoop  (bde2020, amd64/Rosetta) — только хранение данных
-#   Spark + Jupyter — все три контейнера используют jupyter/pyspark-notebook:latest
-#   → одинаковый Python 3.11 и Spark 3.5.0 → нет конфликта версий
-# ─────────────────────────────────────────────────────────────────────────────
-
 networks:
   bigdata-net:
     driver: bridge
@@ -17,7 +9,6 @@ volumes:
 
 services:
 
-  # ── Hadoop HDFS NameNode (amd64/Rosetta — только хранение) ───────────────
   namenode:
     image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
     container_name: namenode
@@ -41,7 +32,6 @@ services:
       retries: 10
       start_period: 60s
 
-  # ── Hadoop HDFS DataNode 1 (amd64/Rosetta — только хранение) ─────────────
   datanode-1:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
     container_name: datanode-1
@@ -58,7 +48,6 @@ services:
       namenode:
         condition: service_healthy
 
-  # ── Hadoop HDFS DataNode 2 (amd64/Rosetta — только хранение) ─────────────
   datanode-2:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
     container_name: datanode-2
@@ -75,7 +64,6 @@ services:
       namenode:
         condition: service_healthy
 
-  # ── Spark Master (тот же образ что jupyter → Python 3.11, Spark 3.5.0) ───
   spark-master:
     image: jupyter/pyspark-notebook:latest
     container_name: spark-master
@@ -111,7 +99,6 @@ services:
       timeout: 10s
       retries: 5
 
-  # ── Spark Worker (тот же образ → Python 3.11, Spark 3.5.0) ──────────────
   spark-worker:
     image: jupyter/pyspark-notebook:latest
     container_name: spark-worker
@@ -136,7 +123,6 @@ services:
       spark-master:
         condition: service_healthy
 
-  # ── Jupyter Notebook (тот же образ → Python 3.11, Spark 3.5.0) ──────────
   jupyter:
     image: jupyter/pyspark-notebook:latest
     container_name: jupyter

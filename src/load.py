@@ -4,10 +4,7 @@ BASE_PATH = "hdfs://namenode:8020/data/taxi/processed"
 
 
 def save_to_hdfs(trips_df: DataFrame, payments_df: DataFrame, time_df: DataFrame) -> None:
-    """
-    Записывает три DataFrame в HDFS в формате Parquet
-    с партиционированием по year и month.
-    """
+    # сохраняем три таблицы в parquet с партиционированием по году и месяцу
     trips_df.write \
         .mode("overwrite") \
         .partitionBy("year", "month") \

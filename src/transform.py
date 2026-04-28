@@ -4,13 +4,7 @@ from pyspark.sql.types import IntegerType, DoubleType
 
 
 def clean_data(df: DataFrame) -> DataFrame:
-    """
-    Фильтрует некорректные записи:
-    - trip_distance > 0
-    - fare_amount не null
-    - tpep_pickup_datetime не null
-    - год поездки в диапазоне 2019–2021
-    """
+    # фильтруем записи с нулевым расстоянием, без суммы и за пределами 2019-2021
     return df.filter(
         (F.col("trip_distance") > 0)
         & F.col("fare_amount").isNotNull()
@@ -21,13 +15,7 @@ def clean_data(df: DataFrame) -> DataFrame:
 
 
 def normalize_data(df: DataFrame) -> DataFrame:
-    """
-    Приводит типы колонок и добавляет производные поля:
-    - passenger_count, RatecodeID → IntegerType
-    - trip_distance, fare_amount, tip_amount, total_amount → DoubleType
-    - year, month, day, hour из tpep_pickup_datetime
-    - trip_id через monotonically_increasing_id()
-    """
+    # приводим типы и добавляем временные поля
     return (
         df
         .withColumn("passenger_count", F.col("passenger_count").cast(IntegerType()))
@@ -45,14 +33,7 @@ def normalize_data(df: DataFrame) -> DataFrame:
 
 
 def split_categories(df: DataFrame):
-    """
-    Разделяет нормализованный DataFrame на три логических категории.
-
-    Returns:
-        trips_df    — данные о маршруте
-        payments_df — финансовые данные
-        time_df     — временные метки
-    """
+    # разбиваем на три таблицы: маршруты, платежи, время
     trips_df = df.select(
         "trip_id", "tpep_pickup_datetime", "VendorID",
         "passenger_count", "trip_distance",

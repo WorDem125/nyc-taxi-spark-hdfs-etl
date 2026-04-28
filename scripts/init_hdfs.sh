@@ -1,36 +1,27 @@
 #!/usr/bin/env bash
-# ─────────────────────────────────────────────────────────────────────────────
-# init_hdfs.sh — инициализация структуры директорий в HDFS
-#
-# Запуск:
-#   docker exec namenode bash /scripts/init_hdfs.sh
-# ─────────────────────────────────────────────────────────────────────────────
+# создаёт структуру директорий в HDFS
+# вызывается из start.sh: docker exec namenode bash /scripts/init_hdfs.sh
 
 set -euo pipefail
 
-NAMENODE_URL="http://namenode:9870"
 MAX_RETRIES=30
 RETRY_INTERVAL=5
 
-# ── Ожидаем запуска NameNode ──────────────────────────────────────────────────
-echo "Ожидание запуска HDFS NameNode..."
+# ждём пока namenode выйдет из safe mode
+echo "ожидание HDFS NameNode..."
 attempt=0
 until hdfs dfs -ls / >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge "$MAX_RETRIES" ]; then
-        echo "ERROR: HDFS не запустился за $((MAX_RETRIES * RETRY_INTERVAL)) секунд."
+        echo "ошибка: HDFS не запустился за $((MAX_RETRIES * RETRY_INTERVAL)) секунд"
         exit 1
     fi
-    echo "  HDFS не готов, попытка $attempt/$MAX_RETRIES... (ждём ${RETRY_INTERVAL}с)"
+    echo "  попытка $attempt/$MAX_RETRIES..."
     sleep "$RETRY_INTERVAL"
 done
+echo "HDFS готов"
 
-echo "HDFS NameNode готов."
-
-# ── Создаём структуру директорий ─────────────────────────────────────────────
-echo ""
-echo "Создание директорий в HDFS..."
-
+# создаём директории если их ещё нет
 DIRS=(
     /data
     /data/taxi
@@ -43,17 +34,12 @@ DIRS=(
 
 for dir in "${DIRS[@]}"; do
     if hdfs dfs -test -d "$dir" 2>/dev/null; then
-        echo "  Уже существует: $dir"
+        echo "  уже есть: $dir"
     else
         hdfs dfs -mkdir "$dir"
-        echo "  Создана: $dir"
+        echo "  создана:  $dir"
     fi
 done
 
-# ── Открываем права (для упрощённой работы в dev-среде) ──────────────────────
 hdfs dfs -chmod -R 777 /data
-echo ""
-echo "Права на /data: 777 (dev-режим)"
-
-echo ""
-echo "Инициализация HDFS завершена успешно."
+echo "инициализация завершена"

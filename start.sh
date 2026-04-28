@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# ─────────────────────────────────────────────────────────────────────────────
-# start.sh — единая точка запуска всего проекта
+# запуск всего проекта одной командой
 #
-# Использование:
-#   bash start.sh                                     — полный запуск
-#   YEARS="2021" MONTHS="1 2 3" bash start.sh         — только Q1 2021
-#   SKIP_DOWNLOAD=1 bash start.sh                     — пропустить загрузку
-# ─────────────────────────────────────────────────────────────────────────────
+# использование:
+#   bash start.sh
+#   YEARS="2021" MONTHS="1 2 3" bash start.sh   -- быстрый тест на Q1 2021
+#   SKIP_DOWNLOAD=1 bash start.sh               -- пропустить загрузку данных
 
 set -euo pipefail
 
@@ -14,98 +12,74 @@ YEARS="${YEARS:-2019 2020 2021}"
 MONTHS="${MONTHS:-1 2 3 4 5 6 7 8 9 10 11 12}"
 SKIP_DOWNLOAD="${SKIP_DOWNLOAD:-0}"
 
-log()  { echo ""; echo "▶  $*"; }
-ok()   { echo "   ✓  $*"; }
-warn() { echo "   ⚠  $*"; }
-
 echo ""
-echo "╔══════════════════════════════════════════════════╗"
-echo "║      NYC Taxi Spark HDFS ETL — Запуск           ║"
-echo "╚══════════════════════════════════════════════════╝"
+echo "NYC Taxi Spark HDFS ETL -- запуск"
+echo ""
 
-# ── 1. Docker Compose ─────────────────────────────────────────────────────────
-log "Запуск Docker-кластера..."
+# поднимаем кластер
+echo "запускаем docker-кластер..."
 docker compose up -d
-ok "Контейнеры запущены"
 
-# ── 2. Ожидание HDFS ──────────────────────────────────────────────────────────
-log "Ожидание готовности HDFS NameNode..."
+# ждём пока namenode выйдет в ready
+echo "ожидание HDFS NameNode..."
 attempt=0
 until docker exec namenode hdfs dfs -ls / >/dev/null 2>&1; do
     attempt=$((attempt + 1))
-    [ "$attempt" -gt 40 ] && echo "ERROR: HDFS не запустился за $((40 * 5)) сек" && exit 1
-    printf "   ожидание... %ds\r" $((attempt * 5))
+    [ "$attempt" -gt 40 ] && echo "ошибка: HDFS не запустился" && exit 1
     sleep 5
 done
-ok "HDFS NameNode готов"
+echo "HDFS готов"
 
-# ── 3. Инициализация структуры HDFS ──────────────────────────────────────────
-log "Инициализация директорий HDFS..."
+# создаём структуру директорий
+echo "инициализация директорий HDFS..."
 docker exec namenode bash /scripts/init_hdfs.sh
-ok "Структура HDFS создана"
+echo "директории созданы"
 
-# ── 4. Загрузка данных ────────────────────────────────────────────────────────
+# загружаем исходные данные (пропускаем если уже есть)
 if [ "$SKIP_DOWNLOAD" = "1" ]; then
-    warn "Загрузка данных пропущена (SKIP_DOWNLOAD=1)"
+    echo "загрузка данных пропущена (SKIP_DOWNLOAD=1)"
 else
-    log "Загрузка данных NYC Yellow Taxi (годы: $YEARS, месяцы: $MONTHS)..."
-    echo "   (файлы уже в HDFS будут пропущены автоматически)"
+    echo "загрузка NYC Yellow Taxi (годы: $YEARS, месяцы: $MONTHS)..."
     docker exec \
         -e YEARS="$YEARS" \
         -e MONTHS="$MONTHS" \
         namenode bash /scripts/download_data.sh
-    ok "Данные загружены в HDFS"
+    echo "данные загружены в HDFS"
 fi
 
-# ── 5. Ожидание Spark Master ──────────────────────────────────────────────────
-log "Ожидание готовности Spark Master..."
+# ждём spark master
+echo "ожидание Spark Master..."
 attempt=0
 until docker exec spark-master curl -sf http://localhost:8080 >/dev/null 2>&1; do
     attempt=$((attempt + 1))
-    [ "$attempt" -gt 20 ] && echo "ERROR: Spark Master не запустился" && exit 1
-    printf "   ожидание... %ds\r" $((attempt * 5))
+    [ "$attempt" -gt 20 ] && echo "ошибка: Spark Master не запустился" && exit 1
     sleep 5
 done
-ok "Spark Master готов"
+echo "Spark Master готов"
 
-# ── 6. Освобождение Spark-ресурсов ────────────────────────────────────────────
-# Перед запуском пайплайна гарантируем что воркер чистый.
-# Если в Jupyter осталась активная SparkSession — она займёт все ядра воркера
-# и spark-submit зависнет с "Initial job has not accepted any resources".
-log "Освобождение Spark-ресурсов..."
-
-# Завершаем любую pyspark-сессию в Jupyter
+# перезапускаем воркер перед запуском пайплайна, чтобы гарантированно
+# освободить ресурсы -- если в jupyter осталась активная sparksession,
+# она занимает все ядра и spark-submit зависает
+echo "сброс spark-worker..."
 docker exec jupyter bash -c "pkill -f 'pyspark-shell' 2>/dev/null || true"
-
-# Перезапускаем воркер — он немедленно переподключится к мастеру чистым
 docker compose restart spark-worker >/dev/null 2>&1
-
-# Ждём пока воркер зарегистрируется у мастера.
-# В JSON-ответе /json поле "state" есть только у воркеров (не у мастера).
-# Если workers:[] — поля нет; если workers:[{...}] — есть.
 attempt=0
 until docker exec spark-master bash -c \
         "curl -sf http://localhost:8080/json/ 2>/dev/null | grep -q '\"state\"'" 2>/dev/null; do
     attempt=$((attempt + 1))
-    [ "$attempt" -gt 24 ] && echo "ERROR: Spark Worker не зарегистрировался" && exit 1
-    printf "   ожидание воркера... %ds\r" $((attempt * 5))
+    [ "$attempt" -gt 24 ] && echo "ошибка: spark-worker не зарегистрировался" && exit 1
     sleep 5
 done
-ok "Spark Worker свободен и готов"
+echo "spark-worker готов"
 
-# ── 7. Запуск ETL пайплайна ───────────────────────────────────────────────────
-log "Запуск ETL пайплайна (spark-submit)..."
+# запускаем ETL
+echo "запуск ETL пайплайна..."
 docker exec spark-master bash /scripts/run_pipeline.sh
-ok "ETL пайплайн завершён"
+echo "пайплайн завершён"
 
-# ── Итог ──────────────────────────────────────────────────────────────────────
 echo ""
-echo "╔══════════════════════════════════════════════════╗"
-echo "║              Готово!                            ║"
-echo "╠══════════════════════════════════════════════════╣"
-echo "║  Jupyter   → http://localhost:8888              ║"
-echo "║  HDFS UI   → http://localhost:9870              ║"
-echo "║  Spark UI  → http://localhost:8080              ║"
-echo "║  Токен     → taxi-etl-2024                      ║"
-echo "╚══════════════════════════════════════════════════╝"
+echo "готово!"
+echo "  Jupyter  -- http://localhost:8888  (токен: taxi-etl-2024)"
+echo "  HDFS UI  -- http://localhost:9870"
+echo "  Spark UI -- http://localhost:8080"
 echo ""

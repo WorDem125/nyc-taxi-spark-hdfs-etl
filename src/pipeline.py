@@ -12,7 +12,7 @@ from load import save_to_hdfs
 def create_spark_session() -> SparkSession:
     return (
         SparkSession.builder
-        .appName("NYC Taxi HDFS ETL Pipeline")
+        .appName("NYC Taxi HDFS ETL")
         .master("spark://spark-master:7077")
         .config("spark.hadoop.fs.defaultFS", "hdfs://namenode:8020")
         .config("spark.sql.legacy.timeParserPolicy", "LEGACY")
@@ -25,48 +25,30 @@ def create_spark_session() -> SparkSession:
 
 
 def main() -> None:
-    print("=" * 55)
-    print("  NYC Taxi HDFS ETL Pipeline — старт")
-    print("=" * 55)
-
     spark = create_spark_session()
     spark.sparkContext.setLogLevel("WARN")
 
-    # Extract
-    print("\n[1/4] Чтение raw-данных из HDFS...")
+    print("читаем raw-данные из HDFS...")
     df = read_raw_data(spark)
     raw_count = df.count()
-    print(f"      Строк загружено: {raw_count:,}")
+    print(f"загружено строк: {raw_count:,}")
 
-    # Clean
-    print("\n[2/4] Очистка данных...")
+    print("очистка данных...")
     df_clean = clean_data(df)
     clean_count = df_clean.count()
-    removed = raw_count - clean_count
-    print(f"      Строк после очистки: {clean_count:,}  (удалено: {removed:,})")
+    print(f"после очистки: {clean_count:,}  (удалено: {raw_count - clean_count:,})")
 
-    # Normalize
-    print("\n[3/4] Нормализация...")
+    print("нормализация...")
     df_normalized = normalize_data(df_clean)
-    print("      Нормализация выполнена успешно")
 
-    # Split
     trips_df, payments_df, time_df = split_categories(df_normalized)
-    print(f"      trips:    {trips_df.count():,} строк")
-    print(f"      payments: {payments_df.count():,} строк")
-    print(f"      time:     {time_df.count():,} строк")
+    print(f"trips:    {trips_df.count():,}")
+    print(f"payments: {payments_df.count():,}")
+    print(f"time:     {time_df.count():,}")
 
-    # Load
-    print("\n[4/4] Запись в HDFS (Parquet, partitionBy year/month)...")
+    print("запись в HDFS (parquet, партиционирование по year/month)...")
     save_to_hdfs(trips_df, payments_df, time_df)
-    print("      Данные успешно записаны в HDFS:")
-    print("        hdfs://namenode:8020/data/taxi/processed/trips")
-    print("        hdfs://namenode:8020/data/taxi/processed/payments")
-    print("        hdfs://namenode:8020/data/taxi/processed/time")
-
-    print("\n" + "=" * 55)
-    print("  Пайплайн завершён успешно!")
-    print("=" * 55)
+    print("готово")
 
     spark.stop()
 
