@@ -27,9 +27,10 @@ notebooks/.ipynb_checkpoints/
 docker-volumes/
 volumes/
 
-# ── IDE ───────────────────────────────────────────────────────────────────────
+# ── IDE / local tooling ───────────────────────────────────────────────────────
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~

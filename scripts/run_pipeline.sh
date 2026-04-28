@@ -28,9 +28,12 @@ PYSPARK_PYTHON="$PYTHON" PYSPARK_DRIVER_PYTHON="$PYTHON" \
     --conf "spark.hadoop.fs.defaultFS=${HDFS_DEFAULT}" \
     --conf "spark.executor.memory=2g" \
     --conf "spark.driver.memory=1g" \
+    --conf "spark.driver.host=spark-master" \
     --conf "spark.sql.legacy.timeParserPolicy=LEGACY" \
     --conf "spark.pyspark.python=${PYTHON}" \
     --conf "spark.pyspark.driver.python=${PYTHON}" \
+    --conf "spark.network.timeout=120s" \
+    --conf "spark.executor.heartbeatInterval=20s" \
     "$PIPELINE_PATH"
 
 echo ""

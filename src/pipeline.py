@@ -18,6 +18,8 @@ def create_spark_session() -> SparkSession:
         .config("spark.sql.legacy.timeParserPolicy", "LEGACY")
         .config("spark.driver.host", "spark-master")
         .config("spark.driver.bindAddress", "0.0.0.0")
+        .config("spark.network.timeout", "120s")
+        .config("spark.executor.heartbeatInterval", "20s")
         .getOrCreate()
     )
 
