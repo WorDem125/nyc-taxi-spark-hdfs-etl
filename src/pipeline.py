@@ -1,10 +1,3 @@
-"""
-pipeline.py — точка входа ETL-пайплайна NYC Yellow Taxi.
-
-Запуск через spark-submit из контейнера spark-master:
-  docker exec spark-master bash /scripts/run_pipeline.sh
-"""
-
 import sys
 import os
 
@@ -12,61 +5,67 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from pyspark.sql import SparkSession
 from extract import read_raw_data
-from transform import normalize, split_into_categories
-from load import save_trips, save_payments, save_time
-
-HDFS_RAW_PATH = "hdfs://namenode:8020/data/taxi/raw"
+from transform import clean_data, normalize_data, split_categories
+from load import save_to_hdfs
 
 
 def create_spark_session() -> SparkSession:
     return (
         SparkSession.builder
-        .appName("NYC Taxi ETL Pipeline")
+        .appName("NYC Taxi HDFS ETL Pipeline")
         .master("spark://spark-master:7077")
         .config("spark.hadoop.fs.defaultFS", "hdfs://namenode:8020")
+        .config("spark.sql.legacy.timeParserPolicy", "LEGACY")
         .config("spark.driver.host", "spark-master")
         .config("spark.driver.bindAddress", "0.0.0.0")
-        .config("spark.sql.legacy.timeParserPolicy", "LEGACY")
-        .config("spark.executor.memory", "1g")
-        .config("spark.driver.memory", "1g")
         .getOrCreate()
     )
 
 
-def sep(title=""):
-    line = "=" * 60
-    print(f"\n{line}\n  {title}\n{line}" if title else line)
+def main() -> None:
+    print("=" * 55)
+    print("  NYC Taxi HDFS ETL Pipeline — старт")
+    print("=" * 55)
 
-
-def main():
-    sep("NYC Taxi ETL Pipeline — Start")
     spark = create_spark_session()
     spark.sparkContext.setLogLevel("WARN")
 
     # Extract
-    sep("EXTRACT")
-    raw_df = read_raw_data(spark, HDFS_RAW_PATH)
-    raw_count = raw_df.count()
-    print(f"Сырых записей: {raw_count:,}")
-    raw_df.printSchema()
+    print("\n[1/4] Чтение raw-данных из HDFS...")
+    df = read_raw_data(spark)
+    raw_count = df.count()
+    print(f"      Строк загружено: {raw_count:,}")
 
-    # Transform
-    sep("TRANSFORM")
-    clean_df = normalize(raw_df)
-    clean_count = clean_df.count()
+    # Clean
+    print("\n[2/4] Очистка данных...")
+    df_clean = clean_data(df)
+    clean_count = df_clean.count()
     removed = raw_count - clean_count
-    print(f"Чистых записей : {clean_count:,}")
-    print(f"Отфильтровано  : {removed:,} ({removed/raw_count*100:.1f}%)")
+    print(f"      Строк после очистки: {clean_count:,}  (удалено: {removed:,})")
 
-    trips_df, payments_df, time_df = split_into_categories(clean_df)
+    # Normalize
+    print("\n[3/4] Нормализация...")
+    df_normalized = normalize_data(df_clean)
+    print("      Нормализация выполнена успешно")
+
+    # Split
+    trips_df, payments_df, time_df = split_categories(df_normalized)
+    print(f"      trips:    {trips_df.count():,} строк")
+    print(f"      payments: {payments_df.count():,} строк")
+    print(f"      time:     {time_df.count():,} строк")
 
     # Load
-    sep("LOAD")
-    save_trips(trips_df)
-    save_payments(payments_df)
-    save_time(time_df)
+    print("\n[4/4] Запись в HDFS (Parquet, partitionBy year/month)...")
+    save_to_hdfs(trips_df, payments_df, time_df)
+    print("      Данные успешно записаны в HDFS:")
+    print("        hdfs://namenode:8020/data/taxi/processed/trips")
+    print("        hdfs://namenode:8020/data/taxi/processed/payments")
+    print("        hdfs://namenode:8020/data/taxi/processed/time")
 
-    sep("ETL завершён успешно!")
+    print("\n" + "=" * 55)
+    print("  Пайплайн завершён успешно!")
+    print("=" * 55)
+
     spark.stop()
 
 

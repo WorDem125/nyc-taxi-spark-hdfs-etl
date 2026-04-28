@@ -1,1 +1,1 @@
-# NYC Taxi Spark HDFS ETL Pipeline
+# NYC Taxi HDFS ETL — модульный пакет
