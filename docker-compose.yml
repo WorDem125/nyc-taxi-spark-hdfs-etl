@@ -1,0 +1,160 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# NYC Taxi Spark HDFS ETL — Local Big Data Mini-Cluster
+# Оптимизировано для Apple Silicon (M1/M2/M3):
+#   Hadoop  (bde2020, amd64/Rosetta) — только хранение данных
+#   Spark + Jupyter — все три контейнера используют jupyter/pyspark-notebook:latest
+#   → одинаковый Python 3.11 и Spark 3.5.0 → нет конфликта версий
+# ─────────────────────────────────────────────────────────────────────────────
+
+networks:
+  bigdata-net:
+    driver: bridge
+
+volumes:
+  namenode_data:
+  datanode1_data:
+  datanode2_data:
+
+services:
+
+  # ── Hadoop HDFS NameNode (amd64/Rosetta — только хранение) ───────────────
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: namenode
+    hostname: namenode
+    networks:
+      - bigdata-net
+    ports:
+      - "9870:9870"   # HDFS Web UI
+      - "8020:8020"   # HDFS RPC
+    volumes:
+      - namenode_data:/hadoop/dfs/name
+      - ./scripts:/scripts
+    environment:
+      - CLUSTER_NAME=${CLUSTER_NAME:-taxi-cluster}
+    env_file:
+      - hadoop/hadoop.env
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9870 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ── Hadoop HDFS DataNode 1 (amd64/Rosetta — только хранение) ─────────────
+  datanode-1:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode-1
+    hostname: datanode-1
+    networks:
+      - bigdata-net
+    volumes:
+      - datanode1_data:/hadoop/dfs/data
+    environment:
+      - SERVICE_PRECONDITION=namenode:9870
+    env_file:
+      - hadoop/hadoop.env
+    depends_on:
+      namenode:
+        condition: service_healthy
+
+  # ── Hadoop HDFS DataNode 2 (amd64/Rosetta — только хранение) ─────────────
+  datanode-2:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: datanode-2
+    hostname: datanode-2
+    networks:
+      - bigdata-net
+    volumes:
+      - datanode2_data:/hadoop/dfs/data
+    environment:
+      - SERVICE_PRECONDITION=namenode:9870
+    env_file:
+      - hadoop/hadoop.env
+    depends_on:
+      namenode:
+        condition: service_healthy
+
+  # ── Spark Master (тот же образ что jupyter → Python 3.11, Spark 3.5.0) ───
+  spark-master:
+    image: jupyter/pyspark-notebook:latest
+    container_name: spark-master
+    hostname: spark-master
+    user: root
+    networks:
+      - bigdata-net
+    ports:
+      - "8080:8080"   # Spark Web UI
+      - "7077:7077"   # Spark Master RPC
+    volumes:
+      - ./hadoop/config:/hadoop-config
+      - ./src:/work/src
+      - ./scripts:/scripts
+    environment:
+      - HADOOP_CONF_DIR=/hadoop-config
+      - PYSPARK_PYTHON=/opt/conda/bin/python3
+    command:
+      - /usr/local/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+      - --port
+      - "7077"
+      - --webui-port
+      - "8080"
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ── Spark Worker (тот же образ → Python 3.11, Spark 3.5.0) ──────────────
+  spark-worker:
+    image: jupyter/pyspark-notebook:latest
+    container_name: spark-worker
+    hostname: spark-worker
+    user: root
+    networks:
+      - bigdata-net
+    volumes:
+      - ./hadoop/config:/hadoop-config
+    environment:
+      - HADOOP_CONF_DIR=/hadoop-config
+      - PYSPARK_PYTHON=/opt/conda/bin/python3
+      - SPARK_WORKER_MEMORY=${SPARK_WORKER_MEMORY:-2g}
+      - SPARK_WORKER_CORES=${SPARK_WORKER_CORES:-2}
+    command:
+      - /usr/local/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - spark://spark-master:7077
+    depends_on:
+      spark-master:
+        condition: service_healthy
+
+  # ── Jupyter Notebook (тот же образ → Python 3.11, Spark 3.5.0) ──────────
+  jupyter:
+    image: jupyter/pyspark-notebook:latest
+    container_name: jupyter
+    hostname: jupyter
+    networks:
+      - bigdata-net
+    ports:
+      - "8888:8888"   # Jupyter Web UI
+    volumes:
+      - ./notebooks:/home/jovyan/work/notebooks
+      - ./src:/home/jovyan/work/src
+      - ./data:/home/jovyan/work/data
+      - ./scripts:/scripts
+      - ./hadoop/config:/home/jovyan/hadoop-config
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+      - JUPYTER_TOKEN=${JUPYTER_TOKEN:-taxi-etl-2024}
+      - HADOOP_CONF_DIR=/home/jovyan/hadoop-config
+      - PYSPARK_PYTHON=/opt/conda/bin/python3
+      - PYSPARK_DRIVER_PYTHON=/opt/conda/bin/python3
+    depends_on:
+      - spark-master
+      - namenode

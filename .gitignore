@@ -1,0 +1,51 @@
+# ── Environment ──────────────────────────────────────────────────────────────
+.env
+!.env.example
+
+# ── Screenshots (tracked — документация этапов проекта) ──────────────────────
+# screenshots/ намеренно НЕ исключена — файлы попадают в Git
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+*.so
+*.whl
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+notebooks/.ipynb_checkpoints/
+
+# ── Docker volumes (if persisted locally) ────────────────────────────────────
+docker-volumes/
+volumes/
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── macOS ─────────────────────────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+spark-warehouse/
+derby.log
+metastore_db/
