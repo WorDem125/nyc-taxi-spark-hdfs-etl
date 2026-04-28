@@ -130,6 +130,8 @@ services:
       - /usr/local/spark/bin/spark-class
       - org.apache.spark.deploy.worker.Worker
       - spark://spark-master:7077
+    healthcheck:
+      disable: true
     depends_on:
       spark-master:
         condition: service_healthy
