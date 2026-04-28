@@ -1,277 +1,312 @@
-# NYC Taxi Spark HDFS ETL
+# NYC Taxi — Spark + HDFS ETL Pipeline
 
-Локальный мини-кластер Big Data на Docker Compose для ETL-пайплайна на данных **NYC Yellow Taxi**.  
-Данные загружаются в **HDFS**, обрабатываются через **PySpark** и сохраняются обратно в HDFS  
-в формате **Parquet** с партиционированием по году и месяцу.
+ETL-пайплайн для обработки данных NYC Yellow Taxi на локальном Big Data кластере.  
+Данные загружаются в HDFS, обрабатываются через PySpark и сохраняются обратно в HDFS  
+в формате Parquet с партиционированием по году и месяцу.
 
----
-
-## Архитектура
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│                    Docker Compose Network                     │
-│                                                              │
-│  ┌──────────┐    ┌────────────┐    ┌────────────────────┐   │
-│  │ namenode │    │ datanode-1 │    │    datanode-2       │   │
-│  │  :9870   │◄───│            │    │                    │   │
-│  │  :8020   │    └────────────┘    └────────────────────┘   │
-│  └─────┬────┘         HDFS Distributed Storage               │
-│        │                                                     │
-│        ▼                                                     │
-│  ┌──────────────┐    ┌───────────────┐                      │
-│  │ spark-master │◄───│ spark-worker  │                      │
-│  │    :8080     │    │               │                      │
-│  │    :7077     │    └───────────────┘                      │
-│  └──────┬───────┘                                           │
-│         │                                                    │
-│         ▼                                                    │
-│  ┌──────────────┐                                           │
-│  │   jupyter    │  PySpark ETL Notebook                     │
-│  │    :8888     │                                           │
-│  └──────────────┘                                           │
-└──────────────────────────────────────────────────────────────┘
-```
-
-### HDFS Layout
-
-```
-/data/taxi/raw/                          ← сырые файлы TLC (Parquet)
-/data/taxi/processed/trips/              ← маршруты,  partitionBy(year, month)
-/data/taxi/processed/payments/           ← платежи,   partitionBy(year, month)
-/data/taxi/processed/time/               ← временные метки, partitionBy(year, month)
-```
+**Объём данных:** 36 файлов · 2 ГБ raw · **140 млн строк** · 4.8 ГБ processed
 
 ---
 
 ## Стек технологий
 
-| Компонент        | Версия         | Назначение                      |
-|-----------------|----------------|----------------------------------|
-| Docker Compose  | v2             | оркестрация контейнеров          |
-| Hadoop HDFS     | 3.2.1          | распределённое хранилище данных  |
-| Apache Spark    | 3.1.1          | вычислительный движок            |
-| PySpark         | 3.1.1          | Python API для Spark             |
-| Jupyter Lab     | latest         | интерактивная среда разработки   |
-| Parquet         | —              | колоночный формат хранения       |
+| Компонент     | Версия  | Роль                                    |
+|---------------|---------|-----------------------------------------|
+| Apache Hadoop | 3.2.1   | распределённое хранилище (HDFS)         |
+| Apache Spark  | 3.5.0   | распределённая обработка данных         |
+| PySpark       | 3.5.0   | Python API для Spark                    |
+| Python        | 3.11    | язык разработки                         |
+| Jupyter Lab   | latest  | интерактивная среда, исследование данных|
+| Docker Compose| v2      | оркестрация кластера                    |
+| Parquet       | —       | колоночный формат хранения              |
 
 ---
 
-## Структура проекта
+## Архитектура
+
+Кластер поднимается в Docker Compose и состоит из шести контейнеров, объединённых в одну сеть:
+
+```
+                        ┌─────────────────────────────────────┐
+                        │         bigdata-net (bridge)         │
+                        │                                      │
+  ┌──────────────────────────────────────────────────────────┐ │
+  │                   HDFS (Hadoop 3.2.1)                    │ │
+  │                                                          │ │
+  │   namenode :9870 :8020  ──► datanode-1                   │ │
+  │                          └► datanode-2                   │ │
+  └──────────────────────────────────────────────────────────┘ │
+                        │                                      │
+  ┌──────────────────────────────────────────────────────────┐ │
+  │               Spark Standalone (3.5.0)                   │ │
+  │                                                          │ │
+  │   spark-master :8080 :7077  ──► spark-worker             │ │
+  └──────────────────────────────────────────────────────────┘ │
+                        │                                      │
+  ┌──────────────────────────────────────────────────────────┐ │
+  │              Jupyter Lab :8888                           │ │
+  │   интерактивная работа с PySpark / исследование данных   │ │
+  └──────────────────────────────────────────────────────────┘ │
+                        └─────────────────────────────────────┘
+```
+
+Все три Spark-контейнера (`spark-master`, `spark-worker`, `jupyter`) используют один образ  
+`jupyter/pyspark-notebook:latest` — одинаковый Python 3.11 и Spark 3.5.0, никакого конфликта версий.
+
+---
+
+## Структура HDFS
+
+```
+/data/taxi/
+├── raw/                              ← исходные файлы TLC (Parquet, без изменений)
+│   ├── yellow_tripdata_2019-01.parquet
+│   ├── yellow_tripdata_2019-02.parquet
+│   └── ...  (36 файлов, 2019–2021)
+│
+└── processed/                        ← результат ETL
+    ├── trips/                        ← маршруты
+    │   ├── year=2019/month=1/
+    │   ├── year=2019/month=2/
+    │   └── ...
+    ├── payments/                     ← финансы
+    │   └── year=.../month=.../
+    └── time/                         ← временные метки
+        └── year=.../month=.../
+```
+
+Партиционирование `partitionBy("year", "month")` позволяет Spark при запросе  
+`WHERE year=2020 AND month=3` читать только нужную партицию вместо полного сканирования.
+
+---
+
+## Схема данных
+
+**raw** — исходная схема TLC Trip Record:
+
+| Поле                   | Тип             | Описание                  |
+|------------------------|-----------------|---------------------------|
+| VendorID               | long            | ID провайдера             |
+| tpep_pickup_datetime   | timestamp       | время начала поездки      |
+| tpep_dropoff_datetime  | timestamp       | время окончания           |
+| passenger_count        | double → int    | количество пассажиров     |
+| trip_distance          | double          | дистанция (мили)          |
+| PULocationID           | long            | зона посадки              |
+| DOLocationID           | long            | зона высадки              |
+| payment_type           | long            | тип оплаты                |
+| fare_amount            | double          | тариф                     |
+| tip_amount             | double          | чаевые                    |
+| total_amount           | double          | итого                     |
+
+**processed** — три нормализованные таблицы, связанные через `trip_id`:
+
+| Таблица    | Поля                                                                   |
+|------------|------------------------------------------------------------------------|
+| trips      | trip_id, VendorID, passenger_count, trip_distance, PULocationID, DOLocationID, year, month |
+| payments   | trip_id, payment_type, fare_amount, tip_amount, total_amount, year, month |
+| time       | trip_id, tpep_pickup_datetime, year, month, day, hour                  |
+
+---
+
+## ETL пайплайн
+
+```
+HDFS raw (Parquet, 36 файлов)
+        │
+        ▼  read_raw_data()
+  DataFrame — 140 151 844 строк
+        │
+        ▼  clean_data()
+  фильтрация: trip_distance > 0, fare_amount не null,
+              дата не null, год в диапазоне 2019–2021
+  результат: 138 657 442 строк (удалено 1 494 402)
+        │
+        ▼  normalize_data()
+  приведение типов (double → int/double),
+  добавление полей: year, month, day, hour, trip_id
+        │
+        ▼  split_categories()
+        ├──► trips_df     ──► HDFS processed/trips/
+        ├──► payments_df  ──► HDFS processed/payments/
+        └──► time_df      ──► HDFS processed/time/
+                              partitionBy("year", "month")
+```
+
+---
+
+## Структура репозитория
 
 ```
 nyc-taxi-spark-hdfs-etl/
-├── docker-compose.yml          # сервисы кластера
-├── .env                        # переменные окружения
-├── .env.example                # шаблон .env
-├── .gitignore
-├── README.md
+├── docker-compose.yml          # описание кластера
+├── .env                        # переменные окружения (не в git)
+├── .env.example                # шаблон
+├── start.sh                    # запуск одной командой
 │
 ├── hadoop/
-│   ├── hadoop.env              # конфигурация Hadoop для bde2020-образов
+│   ├── hadoop.env              # конфигурация для bde2020-образов
 │   └── config/
-│       ├── core-site.xml       # монтируется в Jupyter ($HADOOP_CONF_DIR)
+│       ├── core-site.xml       # монтируется в Spark/Jupyter контейнеры
 │       └── hdfs-site.xml
 │
-├── notebooks/
-│   └── kt_nyc_taxi_etl.ipynb  # ETL-ноутбук (контрольная точка)
-│
 ├── src/
-│   ├── __init__.py
-│   ├── extract.py              # чтение данных из HDFS
-│   ├── transform.py            # нормализация и разделение
-│   ├── load.py                 # запись в HDFS
-│   └── pipeline.py             # точка входа (spark-submit)
+│   ├── pipeline.py             # точка входа spark-submit
+│   ├── extract.py              # чтение из HDFS
+│   ├── transform.py            # очистка, нормализация, разделение
+│   └── load.py                 # запись в HDFS
 │
 ├── scripts/
 │   ├── init_hdfs.sh            # создание директорий в HDFS
 │   ├── download_data.sh        # скачивание TLC data → HDFS
-│   └── run_pipeline.sh         # запуск ETL через spark-submit
+│   └── run_pipeline.sh         # запуск spark-submit внутри кластера
 │
-└── data/
-    └── samples/
-        └── sample.csv          # тестовые данные (13 строк)
+├── notebooks/
+│   └── nyc_taxi_etl.ipynb      # исследование данных, прототипирование ETL
+│
+└── screenshots/                # скриншоты этапов работы
 ```
 
 ---
 
 ## Быстрый старт
 
-### 1. Клонировать репозиторий
+### Требования
+
+- Docker Desktop (с включённым Compose v2)
+- 8+ ГБ оперативной памяти для Docker
+- ~10 ГБ свободного места на диске
+
+### Запуск одной командой
 
 ```bash
 git clone <repo-url>
 cd nyc-taxi-spark-hdfs-etl
-```
 
-### 2. Создать `.env`
-
-```bash
 cp .env.example .env
-# при необходимости отредактировать токен и ресурсы Worker
+
+bash start.sh
 ```
 
-### 3. Запустить кластер
+Скрипт последовательно:
+1. поднимает Docker-кластер
+2. дожидается готовности HDFS
+3. создаёт структуру директорий
+4. скачивает 36 Parquet-файлов TLC (2019–2021) в HDFS
+5. сбрасывает Spark Worker для чистого старта
+6. запускает ETL через spark-submit
+
+**Первый запуск** займёт ~1.5–2 часа (загрузка 2 ГБ данных + обработка 140 млн строк).  
+**Повторный запуск** (данные уже в HDFS):
 
 ```bash
-docker compose up -d
+SKIP_DOWNLOAD=1 bash start.sh   # ~20–25 минут
 ```
 
-Дождаться запуска всех сервисов (первый запуск: ~2–3 минуты):
+Быстрый тест на одном квартале:
 
 ```bash
+YEARS="2021" MONTHS="1 2 3" bash start.sh
+```
+
+После завершения:
+
+| Сервис      | URL                                          |
+|-------------|----------------------------------------------|
+| Jupyter Lab | http://localhost:8888  (токен: `taxi-etl-2024`) |
+| HDFS UI     | http://localhost:9870                        |
+| Spark UI    | http://localhost:8080                        |
+
+---
+
+## Переменные окружения
+
+Файл `.env` (создаётся из `.env.example`):
+
+```env
+CLUSTER_NAME=taxi-cluster
+JUPYTER_TOKEN=taxi-etl-2024
+SPARK_WORKER_MEMORY=2g
+SPARK_WORKER_CORES=2
+```
+
+---
+
+## Скриншоты
+
+### Кластер запущен — все контейнеры healthy
+
+![docker containers](screenshots/1_docker_containers.png)
+
+### Инициализация структуры HDFS
+
+![hdfs init](screenshots/2_hdfs_initialization.png)
+
+### Загрузка raw-данных — 36 файлов, 2 ГБ
+
+![hdfs raw data](screenshots/3_hdfs_raw_data.png)
+
+### Spark Master UI — пайплайн выполняется
+
+![spark cluster](screenshots/spark_cluster_execution.png)
+
+### Результат в HDFS — партиционированные Parquet-файлы (Web UI)
+
+![hdfs partitioned](screenshots/hdfs_partitioned_data.png)
+
+### Структура партиций в терминале — trips/year=2019/month=1..12
+
+![hdfs partitions terminal](screenshots/hdfs_partition_structure_terminal.png)
+
+---
+
+## Jupyter Notebook
+
+Ноутбук `notebooks/nyc_taxi_etl.ipynb` содержит полный исследовательский цикл,  
+который лёг в основу production-кода:
+
+- подключение к Spark-кластеру через `SparkSession`
+- чтение 140 млн строк из HDFS raw-слоя
+- первичный анализ схемы и структуры данных
+- очистка: фильтрация нулевых дистанций, null-значений, некорректных дат
+- нормализация: приведение типов, генерация временных признаков (`year`, `month`, `day`, `hour`)
+- разделение на три логических таблицы: **trips**, **payments**, **time**
+- запись в HDFS с партиционированием и проверка результата
+
+Ноутбук удобен для экспериментов и отладки; финальная версия логики вынесена в `src/`.
+
+---
+
+## Полезные команды
+
+```bash
+# состояние кластера
 docker compose ps
-```
 
-### 4. Инициализировать HDFS
-
-```bash
-docker exec namenode bash /scripts/init_hdfs.sh
-```
-
-### 5. Скачать данные NYC Yellow Taxi
-
-```bash
-# Q1 за 2019, 2020, 2021 (по ~100–300 MB каждый файл)
-docker exec namenode bash /scripts/download_data.sh
-
-# Или скачать только один месяц (для быстрого теста):
-docker exec -e YEARS="2019" -e MONTHS="1" namenode bash /scripts/download_data.sh
-```
-
-### 6. Открыть Jupyter Notebook
-
-Перейти по адресу: **http://localhost:8888**  
-Токен: `taxi-etl-2024` (задаётся в `.env`)
-
-Открыть `work/notebooks/kt_nyc_taxi_etl.ipynb` и выполнить ячейки.
-
----
-
-## Веб-интерфейсы
-
-| Сервис          | URL                       |
-|-----------------|---------------------------|
-| Jupyter Lab     | http://localhost:8888     |
-| HDFS NameNode   | http://localhost:9870     |
-| Spark Master    | http://localhost:8080     |
-
----
-
-## Команды для работы с HDFS
-
-```bash
-# Проверить корень HDFS
-docker exec namenode hdfs dfs -ls /
-
-# Посмотреть raw-данные
+# проверить содержимое HDFS
 docker exec namenode hdfs dfs -ls /data/taxi/raw
-
-# Посмотреть обработанные данные
 docker exec namenode hdfs dfs -ls /data/taxi/processed
 
-# Просмотреть партиции trips
-docker exec namenode hdfs dfs -ls /data/taxi/processed/trips
+# размер данных
+docker exec namenode hdfs dfs -du -h /data/taxi
 
-# Размер данных
-docker exec namenode hdfs dfs -du -s -h /data/taxi
+# структура партиций
+docker exec namenode hdfs dfs -ls /data/taxi/processed/trips/year=2019
+
+# логи пайплайна
+docker logs spark-master --tail 50
+
+# перезапустить только пайплайн (без перекачки данных)
+SKIP_DOWNLOAD=1 bash start.sh
 ```
 
 ---
 
-## Запуск пайплайна через spark-submit
+## Остановка
 
 ```bash
-docker exec spark-master \
-  spark-submit \
-    --master spark://spark-master:7077 \
-    --conf spark.hadoop.fs.defaultFS=hdfs://namenode:8020 \
-    --conf spark.executor.memory=2g \
-    --name "NYC Taxi ETL Pipeline" \
-    /home/jovyan/work/src/pipeline.py
-```
-
-Или через скрипт:
-
-```bash
-# Скрипт монтируется в контейнер spark-master
-docker exec spark-master bash /scripts/run_pipeline.sh
-```
-
----
-
-## Описание слоёв
-
-### raw — сырые данные
-
-Исходные файлы TLC Trip Record Data в формате Parquet без каких-либо изменений.  
-Принцип «append-only»: данные никогда не удаляются и не перезаписываются.
-
-```
-hdfs://namenode:8020/data/taxi/raw/yellow_tripdata_2019-01.parquet
-hdfs://namenode:8020/data/taxi/raw/yellow_tripdata_2020-01.parquet
-...
-```
-
-### processed — нормализованные данные
-
-Результат ETL-пайплайна: очищенные, типизированные данные, разделённые по доменам.
-
-```
-hdfs://namenode:8020/data/taxi/processed/trips/year=2019/month=1/
-hdfs://namenode:8020/data/taxi/processed/trips/year=2019/month=2/
-...
-```
-
-### Зачем партиционирование?
-
-`partitionBy("year", "month")` позволяет Spark при запросе вида  
-`WHERE year=2020 AND month=3` читать **только нужную партицию**,  
-а не сканировать весь датасет — это значительно ускоряет аналитические запросы.
-
----
-
-## ETL: что происходит внутри
-
-```
-raw CSV/Parquet
-      │
-      ▼
-  cast_columns()        # tpep_pickup_datetime → TimestampType
-      │                 # total_amount → DoubleType, etc.
-      ▼
-  clean_data()          # удаление null-дат
-      │                 # фильтр: trip_distance > 0
-      │                 #          passenger_count > 0
-      │                 #          total_amount > 0
-      ▼
-  add_time_columns()    # year, month, day, hour из pickup_datetime
-      │
-      ├──► trips_df     → HDFS processed/trips/
-      ├──► payments_df  → HDFS processed/payments/
-      └──► time_df      → HDFS processed/time/
-```
-
----
-
-## Результат
-
-После успешного запуска пайплайна в HDFS появляются три нормализованных датасета:
-
-- **trips** — данные о маршрутах (откуда/куда, дистанция, пассажиры)
-- **payments** — финансовые данные (тариф, чаевые, тип оплаты)
-- **time** — временны́е метки для анализа пиков нагрузки
-
-Данные хранятся в формате Parquet, готовы к аналитике через PySpark SQL,  
-Spark ML или любой другой инструмент, поддерживающий HDFS.
-
----
-
-## Остановка кластера
-
-```bash
+# остановить контейнеры, данные в volumes сохраняются
 docker compose down
 
-# Удалить вместе с данными (volumes)
+# остановить и удалить все данные (HDFS volumes)
 docker compose down -v
 ```
